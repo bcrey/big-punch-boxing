@@ -595,8 +595,14 @@ let cropEditorVersion = 0;
 let rosterApiAvailable = true;
 
 async function loadRoster() {
+  // The roster carries every photo (a few MB), so a slow connection needs far longer to download it than
+  // the server needs to answer. Give up quickly only when the server is silent, not while photos arrive.
+  const abort = new AbortController();
+  let timer = setTimeout(() => abort.abort(), 8000);
   try {
-    const res = await fetch('/api/fighters', { headers: Account.headers(), signal: AbortSignal.timeout(5000) });
+    const res = await fetch('/api/fighters', { headers: Account.headers(), signal: abort.signal });
+    clearTimeout(timer);
+    timer = setTimeout(() => abort.abort(), 60000);
     if (res.ok) {
       const rows = await res.json();
       roster = rows.map(r => ({
@@ -616,6 +622,8 @@ async function loadRoster() {
     rosterApiAvailable = res.status < 500 && ![404, 405].includes(res.status);
   } catch(e) {
     // The preview also works without a database connection.
+  } finally {
+    clearTimeout(timer);
   }
   const saved = await FighterStorage.read();
   if (Array.isArray(saved)) roster = saved;
@@ -1474,7 +1482,8 @@ async function seedDefaults() {
     const done = async () => {
       loaded++;
       if (loaded === 2) {
-        roster.forEach(f => saveFighterToDb(f));
+        // Stand-in fighters stay on this device: they must never be uploaded to a signed-in player's account.
+        FighterStorage.write(roster);
         renderFighterSelects();
         await selectFighter(1, roster[0].id);
         if (roster.length > 1) await selectFighter(2, roster[1].id);
