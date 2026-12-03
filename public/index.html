@@ -211,6 +211,7 @@ if (location.hostname === 'box.bcr.co') {
 <script src="head-outline.js"></script>
 <script src="face-outline-editor.js"></script>
 <script src="camera-capture.js"></script>
+<script src="fighter-thumb.js"></script>
 <script src="fighter-storage.js"></script>
 <script src="account.js"></script>
 <script src="paper-punch.js"></script>
@@ -612,7 +613,9 @@ async function loadRoster() {
         crop: r.crop,
         bodyStyle: normalizeBodyStyle(r.body_style),
         visibility: r.visibility || 'public',
-        mine: r.mine !== false
+        mine: r.mine !== false,
+        // The roster sends a small thumbnail; the full photo stays on the server until the editor asks for it.
+        remoteSource: r.thumb === true
       }));
       await FighterStorage.write(roster);
       rosterApiAvailable = true;
@@ -636,6 +639,18 @@ async function saveRoster() {
 // Without the API every fighter is local, so everything is editable; online, only your own fighters are.
 const isMine = fighter => !rosterApiAvailable || fighter.mine !== false;
 
+// The full photo and its crop. `imageData` and `crop` on a fighter are what the game draws, which is a
+// thumbnail once the fighter has been saved online.
+async function fighterSource(fighter) {
+  if (fighter.source) return fighter.source;
+  if (!fighter.remoteSource || !rosterApiAvailable) return { imageData: fighter.imageData, crop: fighter.crop };
+  const response = await fetch('/api/fighters/' + encodeURIComponent(fighter.id), { headers: Account.headers(), signal: AbortSignal.timeout(60000) });
+  if (!response.ok) throw new Error('Could not load the photo.');
+  const row = await response.json();
+  fighter.source = { imageData: row.image_data, crop: row.crop };
+  return fighter.source;
+}
+
 async function saveFighterToDb(fighter) {
   const localSaved = await FighterStorage.write(roster);
   if (!rosterApiAvailable) return { localSaved, remoteSaved: false };
@@ -648,9 +663,10 @@ async function saveFighterToDb(fighter) {
       body: JSON.stringify({
         id: fighter.id,
         name: fighter.name,
-        imageData: fighter.imageData,
-        crop: fighter.crop,
-        bodyStyle: normalizeBodyStyle(fighter.bodyStyle)
+        bodyStyle: normalizeBodyStyle(fighter.bodyStyle),
+        // Without the full photo in hand, leave the saved photo alone and only update the name and outfit.
+        ...(fighter.source ? { imageData: fighter.source.imageData, crop: fighter.source.crop, thumbData: fighter.imageData, thumbCrop: fighter.crop }
+          : fighter.remoteSource ? {} : { imageData: fighter.imageData, crop: fighter.crop })
       })
     });
     if (response.status === 401) { Account.forget(); return { localSaved, remoteSaved: false, signedOut: true }; }
@@ -1200,7 +1216,20 @@ function renderEditor() {
     image.src = data;
   }
 
-  if (fighter.imageData) loadEditorImage(fighter.imageData, fighter.crop);
+  if (fighter.imageData) {
+    // The editor works on the full photo, which is fetched here the first time a saved fighter is opened.
+    const request = ++imageRequest;
+    document.getElementById('cropArea').dataset.loading = 'true';
+    document.getElementById('saveFighterButton').disabled = true;
+    fighterSource(fighter).then(source => {
+      if (version === cropEditorVersion && request === imageRequest) loadEditorImage(source.imageData, source.crop);
+    }).catch(() => {
+      if (version !== cropEditorVersion || request !== imageRequest) return;
+      document.getElementById('cropArea').dataset.loading = 'false';
+      document.getElementById('saveFighterButton').disabled = false;
+      document.getElementById('fighterSaveStatus').textContent = 'Could not load the photo. Check your connection and open this fighter again.';
+    });
+  }
   document.getElementById('takePhotoButton').onclick = async () => {
     // Without a secure context (plain-http test links) getUserMedia is unavailable; phones still open the camera app.
     if (!CameraCapture.supported()) return document.getElementById('managerCamera').click();
@@ -1226,8 +1255,9 @@ function renderEditor() {
     document.getElementById('saveFighterButton').disabled = true;
     document.getElementById('fighterSaveStatus').textContent = 'Loading photo…';
     const reader = new FileReader();
-    reader.onload = (ev) => {
-      if (version === cropEditorVersion && request === imageRequest) loadEditorImage(ev.target.result, null);
+    reader.onload = async (ev) => {
+      const photo = await FighterThumb.shrinkPhoto(ev.target.result);
+      if (version === cropEditorVersion && request === imageRequest) loadEditorImage(photo, null);
     };
     reader.onerror = () => {
       if (version !== cropEditorVersion || request !== imageRequest) return;
@@ -1439,8 +1469,18 @@ async function saveFighter() {
   if (nameInput) fighter.name = nameInput.value || 'Unnamed';
   fighter.bodyStyle = normalizeBodyStyle(document.getElementById('editorPanel').dataset.bodyStyle);
   if (cropImgData) {
-    fighter.imageData = cropImgData;
-    fighter.crop = computeCropFromEditor();
+    const source = { imageData: cropImgData, crop: computeCropFromEditor() };
+    const thumb = cropImg && FighterThumb.make(cropImg, source.crop);
+    if (thumb) {
+      fighter.source = source;
+      fighter.imageData = thumb.data;
+      fighter.crop = thumb.crop;
+    } else {
+      delete fighter.source;
+      fighter.imageData = source.imageData;
+      fighter.crop = source.crop;
+    }
+    fighter.remoteSource = false;
   }
   const version = cropEditorVersion;
   const wasPublic = fighter.visibility === 'public';
