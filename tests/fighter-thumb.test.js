@@ -71,3 +71,25 @@ test('the roster sends thumbnails, the editor fetches the full photo, and a name
   await call(fighters, 'POST', { id: 'one', name: 'Bad', imageData: 'data:image/jpeg;base64,FULL', thumbData: 'javascript:alert(1)' });
   assert.deepEqual(pool.last(/INSERT INTO fighters/).values.slice(6), [false, null, null], 'a thumbnail that is not an image is dropped');
 });
+
+test('the server gives older fighters a thumbnail without touching the photo', async () => {
+  const { fillMissingThumbs } = require('../lib/thumbs');
+  const canvas = createCanvas(1200, 900);
+  canvas.getContext('2d').fillRect(0, 0, 1200, 900);
+  const full = canvas.toDataURL('image/jpeg');
+  const pool = fakePool();
+  pool.answer(/SELECT id FROM fighters WHERE image_data IS NOT NULL AND thumb_data IS NULL/, [{ id: 'old' }, { id: 'broken' }]);
+  pool.answer(/SELECT name, image_data, crop FROM fighters/, values => values[0] === 'old'
+    ? [{ name: 'Old', image_data: full, crop: { sx: 100, sy: 100, sw: 800, sh: 600 } }]
+    : [{ name: 'Broken', image_data: 'data:image/jpeg;base64,AAAA', crop: null }]);
+  const done = await fillMissingThumbs(pool);
+  assert.deepEqual(done.map(f => f.id), ['old']);
+  const update = pool.last(/UPDATE fighters SET thumb_data/);
+  assert.match(update.sql, /thumb_data IS NULL AND image_data = \$4/);
+  assert.match(update.values[1], /^data:image\/jpeg;base64,/);
+  assert.equal(update.values[2], '{"sx":0,"sy":0,"sw":400,"sh":300}');
+  assert.equal(update.values[3], full);
+  pool.calls.length = 0;
+  assert.deepEqual(await fillMissingThumbs(pool), [{ id: 'old', name: 'Old', from: full.length, to: update.values[1].length }]);
+  assert.equal(pool.calls.filter(c => /SELECT name/.test(c.sql) && c.values[0] === 'broken').length, 0, 'an unreadable photo is not retried');
+});
