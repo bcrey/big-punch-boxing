@@ -15,10 +15,14 @@ module.exports = async function handler(req, res) {
     const owned = await p.query('SELECT visibility FROM fighters WHERE id = $1 AND owner_email = $2 AND deleted_at IS NULL', [id, session.email]);
     if (!owned.rows[0]) return res.status(403).json({ error: 'You can only change your own fighters.' });
 
-    if (req.method === 'PUT') {
+    if (req.method === 'GET') {
+      // The full photo and crop, for the owner's editor. The roster only carries thumbnails.
+      const full = await p.query('SELECT id, image_data, crop FROM fighters WHERE id = $1', [id]);
+      res.status(200).json(full.rows[0]);
+    } else if (req.method === 'PUT') {
       const { name, imageData, crop, bodyStyle } = req.body;
       await p.query(
-        `UPDATE fighters SET name = $1, image_data = $2, crop = $3,
+        `UPDATE fighters SET name = $1, image_data = $2, crop = $3, thumb_data = NULL, thumb_crop = NULL,
            body_style = COALESCE($5, body_style), updated_at = NOW() WHERE id = $4`,
         [name || 'New Fighter', imageData || null, crop ? JSON.stringify(crop) : null, id, bodyStyleOf(bodyStyle)]
       );
@@ -32,7 +36,7 @@ module.exports = async function handler(req, res) {
       await p.query('UPDATE fighters SET deleted_at = NOW() WHERE id = $1', [id]);
       res.status(200).json({ ok: true });
     } else {
-      res.setHeader('Allow', 'PUT, DELETE');
+      res.setHeader('Allow', 'GET, PUT, DELETE');
       res.status(405).end();
     }
   } catch (err) {

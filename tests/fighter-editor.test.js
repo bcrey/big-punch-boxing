@@ -35,7 +35,7 @@ async function fixture() {
   Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', { get() { return this.id === 'cropArea' ? 252 : 500; } });
   window.HTMLElement.prototype.setPointerCapture = function () {};
   window.HTMLElement.prototype.hasPointerCapture = () => false;
-  for (const file of ['face-crop.js', 'head-outline.js', 'face-outline-editor.js', 'camera-capture.js', 'fighter-storage.js', 'account.js']) run(fs.readFileSync(require.resolve('../public/' + file), 'utf8'));
+  for (const file of ['face-crop.js', 'head-outline.js', 'face-outline-editor.js', 'camera-capture.js', 'fighter-thumb.js', 'fighter-storage.js', 'account.js']) run(fs.readFileSync(require.resolve('../public/' + file), 'utf8'));
   run('let netMode = "local", onlineConnected = false, previewBoxer1 = null, previewBoxer2 = null; function initPreviewBoxers() {}');
   run(rosterCode);
   const photo = createCanvas(100, 140), context = photo.getContext('2d');

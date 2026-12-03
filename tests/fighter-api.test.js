@@ -21,7 +21,7 @@ test.beforeEach(() => {
   pool.answer(/FROM sessions/, values => values[0] ? [{ email: 'owner@example.com' }] : []);
   pool.answer(/SELECT owner_email, visibility FROM fighters/, [{ owner_email: 'owner@example.com', visibility: 'private' }]);
   pool.answer(/SELECT visibility FROM fighters WHERE id = \$1 AND owner_email/, [{ visibility: 'private' }]);
-  pool.answer(/SELECT id, name, image_data/, [{ id: 'one', body_style: 'shirt', visibility: 'public', mine: false }]);
+  pool.answer(/SELECT id, name, COALESCE/, [{ id: 'one', body_style: 'shirt', visibility: 'public', mine: false }]);
 });
 
 test('roster API adds outfit and account columns to older databases and returns and saves them', async () => {
@@ -69,7 +69,7 @@ test('signed-in readers see their own fighters and writes require ownership', as
   const created = await call(fighters, 'POST', { id: 'fresh', name: 'New' }, 'owner');
   assert.equal(created.statusCode, 200);
   assert.equal(created.data.visibility, 'private', 'new fighters start private');
-  assert.match(pool.last(/INSERT INTO fighters/).sql, /'private'\)/);
+  assert.match(pool.last(/INSERT INTO fighters/).sql, /'private', \$8, \$9\)/);
 
   pool.answer(/SELECT visibility FROM fighters WHERE id = \$1 AND owner_email/, []);
   assert.equal((await call(fighterById, 'DELETE', null, 'owner')).statusCode, 403);
