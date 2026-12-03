@@ -2,6 +2,7 @@ const { getPool } = require('../lib/db');
 const { ensureFighterTable } = require('../lib/fighter-schema');
 const { getSession } = require('../lib/auth');
 const { submitForReview } = require('../lib/review');
+const { fillMissingThumbs } = require('../lib/thumbs');
 
 const bodyStyleOf = value => ['shirt', 'classic'].includes(value) ? value : null;
 
@@ -13,6 +14,9 @@ module.exports = async function handler(req, res) {
     const me = session?.email || null;
 
     if (req.method === 'GET') {
+      // Older fighters get their thumbnail here the first time the roster is read. A failure only means
+      // those fighters send their full photo, as before.
+      await fillMissingThumbs(p).catch(error => console.error('thumbnail fill failed:', error));
       // Everyone sees public fighters; signed-in players also get their own private and pending ones.
       // The roster carries a small thumbnail of each photo when one exists; the editor fetches the full photo.
       const result = await p.query(
